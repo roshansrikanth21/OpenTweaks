@@ -50,7 +50,20 @@ OpenTweaks changes no game files and injects nothing into games.
   </tr>
 </table>
 
-## Get started
+## Download
+
+Get **OpenTweaks.exe** from the [latest release](https://github.com/roshansrikanth21/OpenTweaks/releases/latest).
+It's a single file with nothing to install, and it asks for administrator rights when it starts.
+
+The exe isn't code-signed, so Windows SmartScreen may say it "protected your PC" the first time.
+Click **More info → Run anyway**, or build it yourself from source (see [Build](#build)).
+Each release lists the file's SHA-256 so you can check your download:
+
+```powershell
+Get-FileHash .\OpenTweaks.exe -Algorithm SHA256
+```
+
+## Run from source
 
 You need Windows 10 or 11 and [Python 3.10+](https://www.python.org/downloads/).
 
@@ -63,8 +76,6 @@ python -m opentweaks
 
 Most tweaks change machine-wide settings, so the window offers to restart itself as administrator.
 Before your first change, press **Restore point** to create a System Restore point.
-
-To get a single `OpenTweaks.exe` instead, see [Build](#build).
 
 ### Command line
 

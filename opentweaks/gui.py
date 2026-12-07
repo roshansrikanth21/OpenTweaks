@@ -632,7 +632,7 @@ class App:
         self.section(d, "Evidence ratings")
         for key, why in (("proven", "documented, with a measurable effect"),
                          ("situational", "helps on some PCs or games"),
-                         ("weak", "popular, rarely shows up in benchmarks")):
+                         ("weak", "popular, rarely measurable")):
             row = tk.Frame(d, bg=SURFACE)
             row.pack(anchor="w", pady=(6, 0))
             txt, col = EVIDENCE[key]
