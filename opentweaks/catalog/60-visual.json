@@ -1,0 +1,45 @@
+{
+  "category": "Visual",
+  "tweaks": [
+    {
+      "id": "transparency-off",
+      "name": "Transparency effects off",
+      "description": "Turns off the see-through blur on the taskbar, Start menu and windows.",
+      "risk": "low", "impact": "low", "evidence": "situational",
+      "notes": "Saves a little GPU work on the desktop; helps most on integrated graphics.",
+      "actions": [
+        {"type": "registry", "hive": "HKCU",
+         "path": "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+         "values": {"EnableTransparency": ["dword", 0]}}
+      ]
+    },
+    {
+      "id": "animations-off",
+      "name": "Window and taskbar animations off",
+      "description": "Turns off the minimize/maximize animation, taskbar animations and Aero Peek.",
+      "risk": "low", "impact": "none", "evidence": "proven",
+      "restart": "logoff",
+      "notes": "Makes the desktop feel faster. No effect inside games.",
+      "actions": [
+        {"type": "registry", "hive": "HKCU", "path": "Control Panel\\Desktop\\WindowMetrics",
+         "values": {"MinAnimate": ["sz", "0"]}},
+        {"type": "registry", "hive": "HKCU",
+         "path": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+         "values": {"TaskbarAnimations": ["dword", 0]}},
+        {"type": "registry", "hive": "HKCU", "path": "Software\\Microsoft\\Windows\\DWM",
+         "values": {"EnableAeroPeek": ["dword", 0]}}
+      ]
+    },
+    {
+      "id": "menu-delay-short",
+      "name": "Shorter menu delay",
+      "description": "Lowers the delay before submenus open from 400 ms to 100 ms.",
+      "risk": "low", "impact": "none", "evidence": "proven",
+      "restart": "logoff",
+      "actions": [
+        {"type": "registry", "hive": "HKCU", "path": "Control Panel\\Desktop",
+         "values": {"MenuShowDelay": ["sz", "100"]}}
+      ]
+    }
+  ]
+}

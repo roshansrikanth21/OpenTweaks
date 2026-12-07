@@ -1,0 +1,32 @@
+{
+  "category": "Input",
+  "tweaks": [
+    {
+      "id": "mouse-accel-off",
+      "name": "Enhance pointer precision off",
+      "description": "Turns off Windows mouse acceleration, so the cursor moves the same distance for the same hand movement no matter how fast you move.",
+      "risk": "low", "impact": "medium", "evidence": "proven",
+      "restart": "logoff",
+      "notes": "Most shooters read raw input and are not affected; menus, the desktop and games that use the Windows cursor are.",
+      "actions": [
+        {"type": "registry", "hive": "HKCU", "path": "Control Panel\\Mouse",
+         "values": {"MouseSpeed": ["sz", "0"], "MouseThreshold1": ["sz", "0"], "MouseThreshold2": ["sz", "0"]}}
+      ]
+    },
+    {
+      "id": "sticky-keys-off",
+      "name": "Sticky Keys shortcut off",
+      "description": "Stops the Sticky Keys, Filter Keys and Toggle Keys popups that appear when you hold or tap Shift, and that pull you out of a game.",
+      "risk": "low", "impact": "none", "evidence": "proven",
+      "restart": "logoff",
+      "actions": [
+        {"type": "registry", "hive": "HKCU", "path": "Control Panel\\Accessibility\\StickyKeys",
+         "values": {"Flags": ["sz", "506"]}},
+        {"type": "registry", "hive": "HKCU", "path": "Control Panel\\Accessibility\\Keyboard Response",
+         "values": {"Flags": ["sz", "122"]}},
+        {"type": "registry", "hive": "HKCU", "path": "Control Panel\\Accessibility\\ToggleKeys",
+         "values": {"Flags": ["sz", "58"]}}
+      ]
+    }
+  ]
+}

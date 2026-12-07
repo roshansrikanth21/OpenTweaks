@@ -1,0 +1,31 @@
+{
+  "category": "Security trade-offs",
+  "tweaks": [
+    {
+      "id": "memory-integrity-off",
+      "name": "Memory Integrity (HVCI) off",
+      "description": "Turns off Core Isolation > Memory Integrity, which uses virtualization to check kernel code. Microsoft documents a performance cost in some games.",
+      "risk": "high", "impact": "medium", "evidence": "proven",
+      "restart": "reboot",
+      "default_off_reason": "Lowers protection against kernel-level malware and vulnerable drivers. Some anti-cheats now check it; if a game refuses to start, undo this.",
+      "notes": "Gains are usually a few percent, larger on older CPUs.",
+      "actions": [
+        {"type": "registry", "hive": "HKLM",
+         "path": "SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity",
+         "values": {"Enabled": ["dword", 0]}}
+      ]
+    },
+    {
+      "id": "vbs-off",
+      "name": "Virtualization-based security off",
+      "description": "Turns off virtualization-based security, the layer Memory Integrity and Credential Guard run on.",
+      "risk": "high", "impact": "medium", "evidence": "proven",
+      "restart": "reboot",
+      "default_off_reason": "Lowers protection against kernel-level malware. If VBS was locked on in UEFI, this setting is ignored; check System Information after restarting.",
+      "actions": [
+        {"type": "registry", "hive": "HKLM", "path": "SYSTEM\\CurrentControlSet\\Control\\DeviceGuard",
+         "values": {"EnableVirtualizationBasedSecurity": ["dword", 0]}}
+      ]
+    }
+  ]
+}

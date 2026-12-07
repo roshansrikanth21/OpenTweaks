@@ -1,0 +1,124 @@
+{
+  "category": "Gaming",
+  "tweaks": [
+    {
+      "id": "game-mode-on",
+      "name": "Game Mode on",
+      "description": "Turns on Windows Game Mode, which holds back Windows Update installs and driver installs and gives the game priority while it runs.",
+      "risk": "low", "impact": "low", "evidence": "proven",
+      "notes": "On by default in Windows 11. This makes sure it was not switched off.",
+      "actions": [
+        {"type": "registry", "hive": "HKCU", "path": "Software\\Microsoft\\GameBar",
+         "values": {"AutoGameModeEnabled": ["dword", 1], "AllowAutoGameMode": ["dword", 1]}}
+      ]
+    },
+    {
+      "id": "game-dvr-off",
+      "name": "Background recording off",
+      "description": "Turns off Xbox Game Bar background recording (Game DVR), which keeps encoding the last few minutes of gameplay in the background.",
+      "risk": "low", "impact": "medium", "evidence": "proven",
+      "notes": "A real gain only if background recording was on. Game Bar itself and its screenshots keep working.",
+      "actions": [
+        {"type": "registry", "hive": "HKCU", "path": "System\\GameConfigStore",
+         "values": {"GameDVR_Enabled": ["dword", 0]}},
+        {"type": "registry", "hive": "HKCU", "path": "Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR",
+         "values": {"AppCaptureEnabled": ["dword", 0]}},
+        {"type": "registry", "hive": "HKLM", "path": "SOFTWARE\\Policies\\Microsoft\\Windows\\GameDVR",
+         "values": {"AllowGameDVR": ["dword", 0]}}
+      ]
+    },
+    {
+      "id": "hags-on",
+      "name": "Hardware-accelerated GPU scheduling",
+      "description": "Lets the graphics card manage its own memory and work queue instead of the CPU doing it.",
+      "risk": "low", "impact": "low", "evidence": "situational",
+      "restart": "reboot",
+      "notes": "Needs a GTX 1000 / RX 5000 / Intel Arc or newer GPU with a current driver. Required for DLSS Frame Generation. Gains are small and vary by game.",
+      "actions": [
+        {"type": "registry", "hive": "HKLM", "path": "SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers",
+         "values": {"HwSchMode": ["dword", 2]}}
+      ]
+    },
+    {
+      "id": "windowed-optimizations",
+      "name": "Optimizations for windowed games",
+      "description": "Switches older DirectX 10/11 games running windowed or borderless to the flip presentation model, which lowers latency and allows VRR.",
+      "risk": "low", "impact": "medium", "evidence": "proven",
+      "min_build": 22000,
+      "notes": "Windows 11 only. Replaces the whole DirectXUserGlobalSettings value; undo puts your old value back.",
+      "actions": [
+        {"type": "registry", "hive": "HKCU", "path": "Software\\Microsoft\\DirectX\\UserGpuPreferences",
+         "values": {"DirectXUserGlobalSettings": ["sz", "SwapEffectUpgradeEnable=1;"]}}
+      ]
+    },
+    {
+      "id": "fso-off",
+      "name": "Fullscreen optimizations off (global)",
+      "description": "Makes exclusive-fullscreen games use real exclusive fullscreen instead of Windows' optimized borderless mode.",
+      "risk": "medium", "impact": "low", "evidence": "weak",
+      "default_off_reason": "Mixed results. On Windows 10 2004+ and 11 the default is usually as fast or faster. Better done per game (Properties > Compatibility).",
+      "actions": [
+        {"type": "registry", "hive": "HKCU", "path": "System\\GameConfigStore",
+         "values": {
+           "GameDVR_FSEBehaviorMode": ["dword", 2],
+           "GameDVR_HonorUserFSEBehaviorMode": ["dword", 1],
+           "GameDVR_FSEBehavior": ["dword", 2],
+           "GameDVR_DXGIHonorFSEWindowsCompatible": ["dword", 1]
+         }}
+      ]
+    },
+    {
+      "id": "mmcss-games-priority",
+      "name": "MMCSS 'Games' task priority",
+      "description": "Raises the CPU, GPU and disk priority Windows gives to threads registered with the multimedia scheduler under the 'Games' task.",
+      "risk": "low", "impact": "low", "evidence": "weak",
+      "notes": "Only affects programs that register their threads as 'Games' with MMCSS, and few games do. Popular in tweak packs, small effect in practice.",
+      "actions": [
+        {"type": "registry", "hive": "HKLM",
+         "path": "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\\Tasks\\Games",
+         "values": {
+           "GPU Priority": ["dword", 8],
+           "Priority": ["dword", 6],
+           "Scheduling Category": ["sz", "High"],
+           "SFIO Priority": ["sz", "High"]
+         }}
+      ]
+    },
+    {
+      "id": "system-responsiveness",
+      "name": "Less CPU reserved for background tasks",
+      "description": "Lowers the share of CPU the multimedia scheduler keeps for low-priority work from 20% to 10% (the lowest value Windows accepts).",
+      "risk": "low", "impact": "low", "evidence": "situational",
+      "notes": "Matters for audio and streaming threads that use MMCSS. Values below 10 are ignored by Windows and treated as 20.",
+      "actions": [
+        {"type": "registry", "hive": "HKLM",
+         "path": "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile",
+         "values": {"SystemResponsiveness": ["dword", 10]}}
+      ]
+    },
+    {
+      "id": "win32-priority-separation",
+      "name": "Foreground CPU time slices (0x26)",
+      "description": "Sets Win32PrioritySeparation to 0x26: short, fixed CPU time slices with a 3x boost for the window in front.",
+      "risk": "low", "impact": "low", "evidence": "weak",
+      "notes": "Windows already boosts the foreground app by default. Benchmarks rarely show a difference; included because people ask for it.",
+      "actions": [
+        {"type": "registry", "hive": "HKLM", "path": "SYSTEM\\CurrentControlSet\\Control\\PriorityControl",
+         "values": {"Win32PrioritySeparation": ["dword", 38]}}
+      ]
+    },
+    {
+      "id": "global-timer-resolution",
+      "name": "Global timer resolution requests",
+      "description": "Since Windows 10 2004, a program's timer-resolution request only affects that program. This brings back the old behaviour, where one request (like the Timer tool) applies to the whole system.",
+      "risk": "medium", "impact": "low", "evidence": "situational",
+      "restart": "reboot",
+      "min_build": 22000,
+      "notes": "Only does something together with the Timer tool or another program that raises the timer resolution. Costs some battery life.",
+      "actions": [
+        {"type": "registry", "hive": "HKLM", "path": "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\kernel",
+         "values": {"GlobalTimerResolutionRequests": ["dword", 1]}}
+      ]
+    }
+  ]
+}

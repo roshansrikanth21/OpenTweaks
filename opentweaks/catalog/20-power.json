@@ -1,0 +1,33 @@
+{
+  "category": "Power",
+  "tweaks": [
+    {
+      "id": "power-plan-high",
+      "name": "High performance power plan",
+      "description": "Switches to the High performance plan, which keeps the CPU from dropping to its lowest clock speeds.",
+      "risk": "low", "impact": "medium", "evidence": "proven",
+      "notes": "On laptops this costs battery life and adds heat. On many modern desktop CPUs Balanced already boosts well; the gain is mostly fewer clock drops.",
+      "actions": [{"type": "powerplan", "plan": "high"}]
+    },
+    {
+      "id": "power-plan-ultimate",
+      "name": "Ultimate Performance power plan",
+      "description": "Creates and switches to the hidden Ultimate Performance plan, which also turns off most power-saving timers.",
+      "risk": "medium", "impact": "low", "evidence": "situational",
+      "default_off_reason": "Pick this or High performance, not both. Little gain over High performance on most PCs.",
+      "notes": "Undo deletes the copy of the plan it created.",
+      "actions": [{"type": "powerplan", "plan": "ultimate"}]
+    },
+    {
+      "id": "power-throttling-off",
+      "name": "Power throttling off",
+      "description": "Stops Windows from running background processes in low-power (EcoQoS) mode.",
+      "risk": "medium", "impact": "low", "evidence": "situational",
+      "notes": "Helps when a game's helper processes get throttled. Costs battery life on laptops.",
+      "actions": [
+        {"type": "registry", "hive": "HKLM", "path": "SYSTEM\\CurrentControlSet\\Control\\Power\\PowerThrottling",
+         "values": {"PowerThrottlingOff": ["dword", 1]}}
+      ]
+    }
+  ]
+}

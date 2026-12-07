@@ -1,0 +1,127 @@
+{
+  "category": "Background",
+  "tweaks": [
+    {
+      "id": "background-apps-off",
+      "name": "Store apps can't run in the background",
+      "description": "Stops Microsoft Store apps from running when you are not using them.",
+      "risk": "medium", "impact": "low", "evidence": "situational",
+      "notes": "Store apps that rely on background notifications (Phone Link, Mail, some chat apps) will only update while open.",
+      "actions": [
+        {"type": "registry", "hive": "HKLM", "path": "SOFTWARE\\Policies\\Microsoft\\Windows\\AppPrivacy",
+         "values": {"LetAppsRunInBackground": ["dword", 2]}}
+      ]
+    },
+    {
+      "id": "telemetry-minimum",
+      "name": "Telemetry at minimum",
+      "description": "Sets diagnostic data to the lowest level your edition of Windows allows.",
+      "risk": "low", "impact": "low", "evidence": "situational",
+      "notes": "Home and Pro treat 0 as 'Required diagnostic data'. Mostly a privacy setting; the performance effect is small.",
+      "actions": [
+        {"type": "registry", "hive": "HKLM", "path": "SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection",
+         "values": {"AllowTelemetry": ["dword", 0]}}
+      ]
+    },
+    {
+      "id": "diagtrack-off",
+      "name": "Telemetry service off",
+      "description": "Disables the Connected User Experiences and Telemetry service (DiagTrack).",
+      "risk": "low", "impact": "low", "evidence": "situational",
+      "restart": "reboot",
+      "actions": [{"type": "service", "service": "DiagTrack", "start": "disabled"}]
+    },
+    {
+      "id": "sysmain-off",
+      "name": "SysMain (Superfetch) off",
+      "description": "Disables SysMain, which preloads apps you use often into memory.",
+      "risk": "medium", "impact": "low", "evidence": "situational",
+      "restart": "reboot",
+      "notes": "Can stop disk-usage spikes on PCs with a hard drive or little RAM. On an SSD with 16 GB+ it makes little difference either way; apps may open a little slower.",
+      "actions": [{"type": "service", "service": "SysMain", "start": "disabled"}]
+    },
+    {
+      "id": "search-indexing-off",
+      "name": "Search indexing off",
+      "description": "Disables the Windows Search indexer service.",
+      "risk": "medium", "impact": "low", "evidence": "situational",
+      "restart": "reboot",
+      "default_off_reason": "Makes Start menu, File Explorer and Outlook search much slower.",
+      "actions": [{"type": "service", "service": "WSearch", "start": "disabled"}]
+    },
+    {
+      "id": "edge-background-off",
+      "name": "Edge stays closed when closed",
+      "description": "Stops Microsoft Edge from preloading at sign-in and from running in the background after you close it.",
+      "risk": "low", "impact": "low", "evidence": "proven",
+      "actions": [
+        {"type": "registry", "hive": "HKLM", "path": "SOFTWARE\\Policies\\Microsoft\\Edge",
+         "values": {"StartupBoostEnabled": ["dword", 0], "BackgroundModeEnabled": ["dword", 0]}}
+      ]
+    },
+    {
+      "id": "widgets-off",
+      "name": "Widgets off",
+      "description": "Turns off the Windows 11 Widgets board and its background process.",
+      "risk": "low", "impact": "low", "evidence": "proven",
+      "min_build": 22000,
+      "actions": [
+        {"type": "registry", "hive": "HKLM", "path": "SOFTWARE\\Policies\\Microsoft\\Dsh",
+         "values": {"AllowNewsAndInterests": ["dword", 0]}}
+      ]
+    },
+    {
+      "id": "copilot-off",
+      "name": "Copilot sidebar off",
+      "description": "Turns off the built-in Windows Copilot sidebar.",
+      "risk": "low", "impact": "none", "evidence": "situational",
+      "restart": "logoff",
+      "min_build": 22000,
+      "notes": "Newer builds ship Copilot as a normal app, which this does not remove.",
+      "actions": [
+        {"type": "registry", "hive": "HKCU", "path": "Software\\Policies\\Microsoft\\Windows\\WindowsCopilot",
+         "values": {"TurnOffWindowsCopilot": ["dword", 1]}}
+      ]
+    },
+    {
+      "id": "suggestions-off",
+      "name": "Tips, suggestions and auto-installed apps off",
+      "description": "Stops Windows from showing tips and suggested apps and from silently installing promoted apps.",
+      "risk": "low", "impact": "none", "evidence": "proven",
+      "actions": [
+        {"type": "registry", "hive": "HKCU",
+         "path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+         "values": {
+           "SilentInstalledAppsEnabled": ["dword", 0],
+           "SystemPaneSuggestionsEnabled": ["dword", 0],
+           "SoftLandingEnabled": ["dword", 0],
+           "SubscribedContent-338388Enabled": ["dword", 0],
+           "SubscribedContent-338389Enabled": ["dword", 0]
+         }}
+      ]
+    },
+    {
+      "id": "web-search-off",
+      "name": "Web results in Start search off",
+      "description": "Start menu search only searches your PC, not Bing.",
+      "risk": "low", "impact": "none", "evidence": "proven",
+      "restart": "logoff",
+      "actions": [
+        {"type": "registry", "hive": "HKCU", "path": "Software\\Policies\\Microsoft\\Windows\\Explorer",
+         "values": {"DisableSearchBoxSuggestions": ["dword", 1]}}
+      ]
+    },
+    {
+      "id": "startup-delay-off",
+      "name": "No startup app delay",
+      "description": "Removes the delay Windows adds before starting your startup apps after sign-in.",
+      "risk": "low", "impact": "none", "evidence": "proven",
+      "notes": "Faster to a usable desktop; no effect once you are in a game.",
+      "actions": [
+        {"type": "registry", "hive": "HKCU",
+         "path": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize",
+         "values": {"StartupDelayInMSec": ["dword", 0]}}
+      ]
+    }
+  ]
+}

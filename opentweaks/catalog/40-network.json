@@ -1,0 +1,41 @@
+{
+  "category": "Network",
+  "tweaks": [
+    {
+      "id": "network-throttling-off",
+      "name": "Network throttling off",
+      "description": "Stops Windows from limiting non-multimedia network traffic while audio or video is playing.",
+      "risk": "low", "impact": "low", "evidence": "situational",
+      "notes": "The limit only applies while something is using MMCSS playback (music, a video in the background). Does not lower your ping to the game server.",
+      "actions": [
+        {"type": "registry", "hive": "HKLM",
+         "path": "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile",
+         "values": {"NetworkThrottlingIndex": ["dword", 4294967295]}}
+      ]
+    },
+    {
+      "id": "nagle-off",
+      "name": "Nagle's algorithm off (every adapter)",
+      "description": "Sends small TCP packets right away instead of grouping them, on every network adapter.",
+      "risk": "low", "impact": "low", "evidence": "weak",
+      "restart": "reboot",
+      "notes": "Only affects TCP. Almost every competitive game uses UDP for gameplay, so this rarely changes anything in-game.",
+      "actions": [
+        {"type": "registry", "hive": "HKLM",
+         "path": "SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\*",
+         "values": {"TcpAckFrequency": ["dword", 1], "TCPNoDelay": ["dword", 1]}}
+      ]
+    },
+    {
+      "id": "delivery-optimization-p2p-off",
+      "name": "Stop sharing updates with other PCs",
+      "description": "Stops Windows from uploading updates to other computers in the background (Delivery Optimization peer-to-peer).",
+      "risk": "low", "impact": "low", "evidence": "proven",
+      "notes": "Frees upload bandwidth, which can matter on slow connections. Updates still download normally from Microsoft.",
+      "actions": [
+        {"type": "registry", "hive": "HKLM", "path": "SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization",
+         "values": {"DODownloadMode": ["dword", 0]}}
+      ]
+    }
+  ]
+}
