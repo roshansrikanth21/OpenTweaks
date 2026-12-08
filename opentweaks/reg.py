@@ -140,10 +140,14 @@ def missing_depth(hive: str, path: str) -> int:
 
 def delete_created_keys(hive: str, path: str, depth: int) -> None:
     """Removes up to `depth` levels of keys we created, stopping at the first
-    one that isn't empty."""
+    one that isn't empty. Levels that are already gone are skipped (a refused
+    CreateKeyEx can leave a parent behind without the leaf)."""
     parts = path.split("\\")
     for _ in range(depth):
-        if not parts or not delete_key_if_empty(hive, "\\".join(parts)):
+        if not parts:
+            return
+        p = "\\".join(parts)
+        if key_exists(hive, p) and not delete_key_if_empty(hive, p):
             return
         parts.pop()
 

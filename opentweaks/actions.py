@@ -30,6 +30,9 @@ def _run(args: list[str]) -> str:
 
 class Action:
     needs_admin = False
+    # Whether the last apply() changed anything on the PC (False when every
+    # setting already had the wanted value). Subclasses set it on each apply.
+    wrote = True
 
     def applicable(self) -> bool:
         return True
@@ -75,12 +78,12 @@ class RegistryValue(Action):
     def applicable(self) -> bool:
         return bool(self._targets())
 
-    def _matches(self, current) -> bool:
-        if self.desired is None:
-            return current is None
-        if current is None:
-            return False
-        want_t, want_d = self.desired["type"], self.desired["data"]
+    @staticmethod
+    def _same(current, want) -> bool:
+        """current and want are {"type", "data"} dicts or None (value absent)."""
+        if want is None or current is None:
+            return current is want
+        want_t, want_d = want["type"], want["data"]
         if current["type"] != want_t:
             return False
         if want_t in ("dword", "qword"):
@@ -89,6 +92,14 @@ class RegistryValue(Action):
             return str(current["data"]).lower() == str(want_d).lower()
         return current["data"] == want_d
 
+    def _matches(self, current) -> bool:
+        return self._same(current, self.desired)
+
+    def _blocked(self, p: str, e: PermissionError) -> PermissionError:
+        return PermissionError(
+            f"Windows blocked the change to {self.hive}\\{p} : {self.name} ({e.strerror or e}). "
+            "Windows protects some settings even from administrators.")
+
     def check(self, backup=None) -> bool:
         targets = self._targets()
         return bool(targets) and all(
@@ -96,27 +107,73 @@ class RegistryValue(Action):
 
     def apply(self, backup):
         backup = dict(backup or {})
+        prior, written = set(backup), set()
         for p in self._targets():
-            if p not in backup:
+            current = reg.read_value(self.hive, p, self.name)
+            new = p not in backup
+            if new:
                 backup[p] = {
-                    "value": reg.read_value(self.hive, p, self.name),
+                    "value": current,
                     "missing_depth": reg.missing_depth(self.hive, p),
                 }
-            if self.desired is None:
-                reg.delete_value(self.hive, p, self.name)
-            else:
-                reg.write_value(self.hive, p, self.name,
-                                self.desired["type"], self.desired["data"])
+            # Already as wanted: don't write. Some keys (for example the Widgets
+            # policy, guarded by Windows' UCPD driver) refuse every write, even
+            # one that changes nothing.
+            if self._matches(current):
+                continue
+            try:
+                if self.desired is None:
+                    reg.delete_value(self.hive, p, self.name)
+                else:
+                    reg.write_value(self.hive, p, self.name,
+                                    self.desired["type"], self.desired["data"])
+                written.add(p)
+            except BaseException as e:  # incl. Ctrl+C: hand over what changed, then re-raise
+                if new:
+                    # The value was not changed here, but write_value may have
+                    # created the key before the value write was refused.
+                    depth = backup[p]["missing_depth"]
+                    try:
+                        reg.delete_created_keys(self.hive, p, depth)
+                    except OSError:
+                        pass
+                    # Forget the entry only if every key level we found missing
+                    # is missing again; otherwise undo still has to remove them.
+                    if reg.missing_depth(self.hive, p) >= depth:
+                        del backup[p]
+                # Targets already changed (e.g. earlier adapters of a '*' path)
+                # travel with the error so the engine can still save their backup.
+                # Targets skipped because they already matched were not touched.
+                partial = {k: v for k, v in backup.items()
+                           if k in written or k in prior or k == p}
+                # Something of ours is in place if a value was written, or if a
+                # key created before the refusal could not be removed again.
+                changed = bool(written) or p in partial
+                if isinstance(e, PermissionError):
+                    err = self._blocked(p, e)
+                    err.partial_backup, err.wrote = partial, changed
+                    raise err from e
+                try:
+                    e.partial_backup, e.wrote = partial, changed
+                except AttributeError:
+                    pass
+                raise
+        self.wrote = bool(written)
         return backup
 
     def revert(self, backup) -> None:
         for p, orig in (backup or {}).items():
             value = orig.get("value")
-            if value is None:
-                reg.delete_value(self.hive, p, self.name)
-                reg.delete_created_keys(self.hive, p, orig.get("missing_depth", 0))
-            else:
-                reg.write_value(self.hive, p, self.name, value["type"], value["data"])
+            try:
+                if not self._same(reg.read_value(self.hive, p, self.name), value):
+                    if value is None:
+                        reg.delete_value(self.hive, p, self.name)
+                    else:
+                        reg.write_value(self.hive, p, self.name, value["type"], value["data"])
+                if value is None:
+                    reg.delete_created_keys(self.hive, p, orig.get("missing_depth", 0))
+            except PermissionError as e:
+                raise self._blocked(p, e) from e
 
     def describe(self) -> str:
         if self.desired is None:
@@ -145,8 +202,8 @@ class ServiceStart(RegistryValue):
         if self.start == "disabled" and not reg.sandboxed():
             try:
                 _run(["sc.exe", "stop", self.service])
-            except RuntimeError:
-                pass  # already stopped, or cannot be stopped live
+            except (RuntimeError, OSError):
+                pass  # already stopped, cannot be stopped live, or sc.exe unavailable
         return backup
 
     def describe(self) -> str:
@@ -224,14 +281,21 @@ class PowerPlan(Action):
         if "original" not in backup:
             backup["original"] = self.pc.active()
         target = backup.get("target")
+        made = None
         if not target or target not in self.pc.schemes():
             if self.base in self.pc.schemes():
                 target = self.base
             else:
-                target = self.pc.duplicate(self.base)
+                target = made = self.pc.duplicate(self.base)
                 backup["created"] = target
             backup["target"] = target
-        self.pc.set_active(target)
+        try:
+            self.pc.set_active(target)
+        except BaseException:  # incl. Ctrl+C
+            if made:  # don't leave behind the copy this call just created
+                self.pc.delete(made)
+            raise
+        self.wrote = bool(made) or backup["original"] != target
         return backup
 
     def revert(self, backup) -> None:

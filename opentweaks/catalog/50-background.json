@@ -65,6 +65,7 @@
       "description": "Turns off the Windows 11 Widgets board and its background process.",
       "risk": "low", "impact": "low", "evidence": "proven",
       "min_build": 22000,
+      "notes": "On recent Windows 11 builds, Windows' UCPD driver blocks other programs from changing this policy. If it fails, turn off Widgets in Settings > Personalization > Taskbar instead.",
       "actions": [
         {"type": "registry", "hive": "HKLM", "path": "SOFTWARE\\Policies\\Microsoft\\Dsh",
          "values": {"AllowNewsAndInterests": ["dword", 0]}}

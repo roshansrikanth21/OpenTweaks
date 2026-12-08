@@ -147,6 +147,12 @@ class Result:
     message: str = ""
 
 
+class _Interrupted(Exception):
+    def __init__(self, original: BaseException):
+        super().__init__(str(original))
+        self.original = original
+
+
 class Engine:
     def __init__(self, catalog: list[Tweak] | None = None, state: State | None = None):
         self.catalog = catalog if catalog is not None else load_catalog()
@@ -172,28 +178,73 @@ class Engine:
         return "partial" if any(hits) else "off"
 
     def apply(self, tweak_id: str) -> Result:
+        try:
+            return self._apply(tweak_id)
+        except _Interrupted as i:
+            raise i.original from None  # backup already saved; let Ctrl+C through
+
+    def _apply(self, tweak_id: str) -> Result:
         t = self.by_id[tweak_id]
         if not t.supported():
             return Result(t.id, False, "not supported on this Windows version")
         if (err := self._need_admin(t)):
             return Result(t.id, False, err)
+        existed = self.state.get(t.id) is not None
         entry = self.state.get(t.id) or {"backups": {}, "applied_at": None}
+        wrote = False  # did this run change anything on the PC?
         try:
             for i, a in enumerate(t.actions):
                 if not a.applicable():
                     continue
                 key = str(i)
                 entry["backups"][key] = a.apply(entry["backups"].get(key))
+                wrote = wrote or a.wrote
                 # Save after every action so a crash mid-tweak can still be undone.
                 entry["applied_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
                 self.state.put(t.id, entry)
-        except Exception as e:  # noqa: BLE001 - report, keep what we captured
-            return Result(t.id, False, f"failed: {e}")
+        except BaseException as e:  # noqa: BLE001 - report, keep what we captured
+            if not isinstance(e, Exception):
+                # Ctrl+C or exit: save what we captured, then let it through.
+                self._save_partial(t, entry, key if "key" in locals() else None, e)
+                raise _Interrupted(e) from None
+            partial = getattr(e, "partial_backup", None)
+            wrote = wrote or bool(getattr(e, "wrote", False))
+            if partial:
+                # Part of this action went through before it failed: keep those
+                # originals so Undo can put them back.
+                entry["backups"][key] = partial
+                entry["applied_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            if not (wrote or existed):
+                # This run changed nothing: forget what the per-action saves recorded,
+                # so the tweak doesn't show up as changed by OpenTweaks.
+                if self.state.get(t.id) is not None:
+                    try:
+                        self.state.drop(t.id)
+                    except Exception:  # noqa: BLE001 - nothing to undo either way
+                        pass
+                return Result(t.id, False, f"failed: {e}")
+            try:
+                self.state.put(t.id, entry)
+            except Exception as save_err:  # noqa: BLE001
+                return Result(t.id, False, f"failed: {e} (the undo backup could not be "
+                                           f"saved either: {save_err})")
+            return Result(t.id, False, f"failed: {str(e).rstrip('.')}. "
+                                     "Undo puts back anything OpenTweaks changed.")
         s = self.status(t)
         if s != "on":
             return Result(t.id, False, f"applied but reads back as '{s}'")
         msg = {"reboot": "restart Windows to finish", "logoff": "sign out and back in to finish"}
         return Result(t.id, True, msg.get(t.restart, ""))
+
+    def _save_partial(self, t, entry, key, e) -> None:
+        partial = getattr(e, "partial_backup", None)
+        if partial and key is not None:
+            entry["backups"][key] = partial
+        if entry["backups"]:
+            try:
+                self.state.put(t.id, entry)
+            except Exception:  # noqa: BLE001 - interrupted anyway
+                pass
 
     def revert(self, tweak_id: str) -> Result:
         t = self.by_id.get(tweak_id)

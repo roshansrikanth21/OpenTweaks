@@ -689,11 +689,19 @@ class App:
             text, kind, en, icon = "Already set this way", "secondary", False, G["check"]
         else:
             text, kind, en, icon = ("Finish applying" if s == "partial" else "Apply tweak"), "primary", True, G["check"]
-        self.btn(d, text, lambda: self.toggle(t.id), kind, icon).pack(anchor="w")
+        row = tk.Frame(d, bg=SURFACE)
+        row.pack(anchor="w")
+        self.btn(row, text, lambda: self.toggle(t.id), kind, icon).pack(side="left")
+        if ours and s != "on" and not self._locked(t, s):
+            # Stopped part-way by an error, or changed back by Windows: OpenTweaks
+            # still holds the originals, so offer to put them back.
+            self.btn(row, "Undo", lambda: self.undo_one(t.id), "secondary", G["undo"]).pack(
+                side="left", padx=(8, 0))
         state_txt = {"on": ("On", GREEN), "off": ("Off", DIM), "partial": ("Partly on", AMBER),
                      "n/a": ("Not available", MUTED)}[s]
         tk.Label(d, text=f"Current state: {state_txt[0]}" + ("  ·  changed by OpenTweaks" if ours else ""),
-                 font=self.f.small, fg=state_txt[1], bg=SURFACE).pack(anchor="w", pady=(8, 0))
+                 font=self.f.small, fg=state_txt[1], bg=SURFACE, wraplength=290,
+                 justify="left").pack(anchor="w", pady=(8, 0))
         self.detail.canvas.yview_moveto(0)
 
     def toggle(self, tid: str):
@@ -725,6 +733,19 @@ class App:
             self.busy(False)
             self._paint_states()
 
+    def undo_one(self, tid: str):
+        t = self.eng.by_id[tid]
+        self.busy(True)
+        try:
+            r = self.eng.revert(tid)
+            if not r.ok:
+                messagebox.showerror("OpenTweaks", f"{t.name}: {r.message}")
+            else:
+                self.toast(f"Undone: {t.name}", GREEN)
+        finally:
+            self.busy(False)
+            self._paint_states()
+
     def apply_preset(self, name: str):
         picked = [t for t in self.eng.preset(name) if self.eng.status(t) not in ("on", "n/a")
                   and (self.admin or not t.needs_admin)]
@@ -746,9 +767,11 @@ class App:
             if not ok and not messagebox.askyesno("Restore point", f"{msg}\n\nApply anyway?"):
                 return
         self.busy(True)
-        fails = [f"{t.name}: {r.message}" for t in picked if not (r := self.eng.apply(t.id)).ok]
-        self.busy(False)
-        self._paint_states()
+        try:
+            fails = [f"{t.name}: {r.message}" for t in picked if not (r := self.eng.apply(t.id)).ok]
+        finally:
+            self.busy(False)
+            self._paint_states()
         restart = {t.restart for t in picked} - {"none"}
         msg = f"Applied {len(picked) - len(fails)} of {len(picked)} tweaks."
         if restart:
@@ -766,9 +789,11 @@ class App:
         if not messagebox.askyesno("Undo all", f"Put back the original values for all {n} tweaks?"):
             return
         self.busy(True)
-        res = self.eng.revert_all()
-        self.busy(False)
-        self._paint_states()
+        try:
+            res = self.eng.revert_all()
+        finally:
+            self.busy(False)
+            self._paint_states()
         bad = [f"{r.tweak_id}: {r.message}" for r in res if not r.ok]
         if bad:
             messagebox.showwarning("OpenTweaks", "Some could not be undone:\n" + "\n".join(bad))

@@ -96,7 +96,9 @@ def cmd_status(eng, args):
             print(f"  {i} (not in catalog any more; undo still possible)")
     drift = [i for i in applied if i in eng.by_id and eng.status(eng.by_id[i]) != "on"]
     if drift:
-        print("\nChanged back since applying (Windows Update or another app?): " + ", ".join(drift))
+        print("\nNot fully on (an apply stopped part-way, or Windows Update or another app "
+              "changed them back): " + ", ".join(drift))
+        print("Apply them again, or undo with `revert <id>`.")
     return 0
 
 
