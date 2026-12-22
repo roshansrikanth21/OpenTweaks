@@ -34,7 +34,7 @@ much each one is likely to help, and lets you measure the result yourself.
 | **Benchmark** | Records frame times with [PresentMon](https://github.com/GameTechDev/PresentMon). Reports average FPS, 1% and 0.1% lows, frame-time spread and stutters, compares *before* against *after*, and tells you when a difference is just run-to-run noise. It also imports PresentMon and CapFrameX CSVs. |
 | **Timer resolution** | Measures how long `Sleep(1)` really takes and can hold 0.5 ms. Paid tools sell this as an "input delay reducer". |
 | **Game booster** | When a game starts, it pauses or politely closes the apps you choose, then brings them back when the game exits. Launchers, anti-cheat and Windows itself are never touched. |
-| **Presets** | *Safe* (low risk only) and *balanced* (low + medium). High-risk tweaks, and tweaks with mixed results, are never in a preset and ask before they apply. |
+| **Presets** | *Safe* (low risk only) and *balanced* (low + medium). On a laptop, tweaks that cost battery life are left out. High-risk tweaks, and tweaks with mixed results, are never in a preset and ask before they apply. |
 | **Sandbox mode** | Set `OPENTWEAKS_SANDBOX=1` to send every change to a throwaway registry key instead of Windows. |
 
 OpenTweaks changes no game files and injects nothing into games.
@@ -84,6 +84,7 @@ python -m opentweaks list -v                     # every tweak, its state and wh
 python -m opentweaks apply --preset safe --restore-point
 python -m opentweaks apply hags-on game-dvr-off
 python -m opentweaks status                      # what we changed, and what Windows reset
+python -m opentweaks import-undo <folder>        # add your own undo backups from an older data folder
 python -m opentweaks revert --all
 python -m opentweaks timer --hold 0.5
 python -m opentweaks bench record FortniteClient-Win64-Shipping.exe --seconds 60 --label before
@@ -109,7 +110,8 @@ Every registry, service and power-plan change then goes to `HKCU\Software\OpenTw
 
 PresentMon isn't bundled. Download it free from
 [GameTechDev/PresentMon](https://github.com/GameTechDev/PresentMon/releases) (Intel, MIT licence)
-and choose it on the Benchmark page.
+and choose it on the Benchmark page (or pass `--presentmon <path>` to `bench record`). OpenTweaks
+keeps its own copy in its data folder and only ever runs that copy.
 
 ## Build
 
@@ -143,7 +145,10 @@ Tweaks are JSON files in [`opentweaks/catalog/`](opentweaks/catalog). For exampl
 
 - A `*` in a registry path applies the change to every existing subkey at that level, for example every network adapter.
 - `null` as a value deletes it.
+- `{"type": "registry_kv", ..., "name": "Value", "key": "A", "value": "1"}` sets one pair inside a `A=1;B=2;` string and keeps the rest.
 - Tweaks with `"risk": "high"` must have a `default_off_reason`.
+- `laptop_off_reason` leaves a tweak out of the sets on laptops.
+- To drop an action from a released tweak, mark it `"retired": true` instead of deleting it, so older backups can still be undone.
 
 Run the tests with `python -m unittest discover -s tests`. They apply every tweak in the sandbox
 and check that undo leaves the registry exactly as it was. Then regenerate the list with
@@ -158,6 +163,7 @@ opentweaks/
   engine.py     apply / undo / status, saved state, presets
   actions.py    registry, service and power-plan actions
   reg.py        registry access and the sandbox redirect
+  secure.py     admin-only data folder, full paths for Windows' own tools
   bench.py      PresentMon capture and frame-time statistics
   timer.py      timer resolution query, hold and Sleep(1) measurement
   booster.py    pause or close apps while a game runs

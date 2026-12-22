@@ -5,7 +5,7 @@ import argparse
 import sys
 import time
 
-from . import __version__, bench, booster, engine, reg, timer
+from . import __version__, bench, booster, engine, reg, secure, timer
 
 COLORS = {"on": "\x1b[32m", "off": "\x1b[90m", "partial": "\x1b[33m", "n/a": "\x1b[90m"}
 RESET = "\x1b[0m"
@@ -14,8 +14,9 @@ RESET = "\x1b[0m"
 def _status_line(eng: engine.Engine, t: engine.Tweak) -> str:
     s = eng.status(t)
     c = COLORS.get(s, "")
+    warn = eng.pending(t)
     return (f"{c}{s:>7}{RESET}  {t.id:<30} {t.risk:<6} {t.impact:<6} "
-            f"{t.evidence:<11} {t.name}")
+            f"{t.evidence:<11} {t.name}" + (f"\n{'':>9}! {warn}" if warn else ""))
 
 
 def cmd_list(eng, args):
@@ -34,8 +35,11 @@ def cmd_list(eng, args):
                 print(f"           note: {t.notes}")
             if t.default_off_reason:
                 print(f"           not in presets: {t.default_off_reason}")
+            if t.laptop_off_reason:
+                print(f"           not in presets on laptops: {t.laptop_off_reason}")
             for a in t.actions:
-                print(f"           - {a.describe()}")
+                if not a.retired:
+                    print(f"           - {a.describe()}")
     return 0
 
 
@@ -51,6 +55,10 @@ def _pick(eng, args) -> list[engine.Tweak]:
 
 def cmd_apply(eng, args):
     picked = _pick(eng, args)
+    skipped = eng.laptop_skipped(args.preset) if args.preset else []
+    if skipped:
+        print("Left out because this is a laptop (they cost battery life; apply them by id if you "
+              "play plugged in): " + ", ".join(t.id for t in skipped))
     if not picked:
         print("nothing selected")
         return 2
@@ -77,6 +85,9 @@ def cmd_revert(eng, args):
     for r in results:
         fails += not r.ok
         print(f"{'ok ' if r.ok else 'ERR'} undo {r.tweak_id}" + (f"  ({r.message})" if r.message else ""))
+    if not results and eng.state.read_only:
+        print("ERR " + eng.state.notice, file=sys.stderr)
+        return 1
     if not results:
         print("nothing to undo")
     return 1 if fails else 0
@@ -94,11 +105,24 @@ def cmd_status(eng, args):
             print(_status_line(eng, t))
         else:
             print(f"  {i} (not in catalog any more; undo still possible)")
-    drift = [i for i in applied if i in eng.by_id and eng.status(eng.by_id[i]) != "on"]
+    states = {i: eng.status(eng.by_id[i]) for i in applied if i in eng.by_id}
+    gone = [i for i, s in states.items() if s == "n/a"]
+    if gone:
+        print("\nNo longer offered on this PC; undo with `revert <id>`: " + ", ".join(gone))
+    drift = [i for i, s in states.items() if s not in ("on", "n/a")]
     if drift:
         print("\nNot fully on (an apply stopped part-way, or Windows Update or another app "
               "changed them back): " + ", ".join(drift))
         print("Apply them again, or undo with `revert <id>`.")
+    return 0
+
+
+def cmd_import_undo(eng, args):
+    from pathlib import Path
+    added = eng.import_undo(Path(args.path))
+    print(("added undo backups for: " + ", ".join(added)) if added else "nothing new in there")
+    if added:
+        print("Undo them with `revert <id>` or `revert --all`.")
     return 0
 
 
@@ -140,7 +164,8 @@ def _print_stats(label, st):
 
 def cmd_bench(eng, args):
     if args.bench_cmd == "record":
-        r = bench.record(args.process, args.seconds, args.label, delay=args.delay)
+        r = bench.record(args.process, args.seconds, args.label, presentmon=args.presentmon,
+                         delay=args.delay)
         _print_stats(args.label, r["stats"])
     elif args.bench_cmd == "analyze":
         r = bench.analyze(args.csv, args.label, args.process)
@@ -201,6 +226,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("ids", nargs="*")
     s.add_argument("--all", action="store_true")
 
+    s = sub.add_parser("import-undo", help="add your own undo backups from an older data folder")
+    s.add_argument("path", help="the folder, or its state.json")
+
     sub.add_parser("status", help="what OpenTweaks has changed, and anything reset since")
     sub.add_parser("restore-point", help="create a System Restore point")
 
@@ -215,6 +243,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--seconds", type=int, default=60)
     r.add_argument("--label", default="run")
     r.add_argument("--delay", type=int, default=0)
+    r.add_argument("--presentmon", metavar="EXE",
+                   help="PresentMon exe to use (remembered, with its hash)")
     a = bs.add_parser("analyze")
     a.add_argument("csv")
     a.add_argument("--label", default="imported")
@@ -242,14 +272,22 @@ def main(argv=None) -> int:
     if args.cmd == "apply" and not args.preset and not args.ids:
         print("give tweak ids or --preset", file=sys.stderr)
         return 2
-    eng = engine.Engine()
     handler = {
         "list": cmd_list, "apply": cmd_apply, "revert": cmd_revert, "status": cmd_status,
-        "restore-point": cmd_restore_point, "timer": cmd_timer, "bench": cmd_bench,
+        "restore-point": cmd_restore_point, "import-undo": cmd_import_undo, "timer": cmd_timer, "bench": cmd_bench,
         "boost": cmd_boost,
     }[args.cmd]
     try:
+        eng = engine.Engine()
+        for n in eng.notices():
+            print(f"warning: {n}\n", file=sys.stderr)
+        for d in secure.recoverable:
+            print(f"warning: {d} has undo backups. If that folder is yours, get them back with: "
+                  f'import-undo "{d}"\n', file=sys.stderr)
         return handler(eng, args)
-    except (FileNotFoundError, ValueError, RuntimeError) as e:
+    except PermissionError as e:
+        print(f"error: {e}. Run this from an administrator prompt.", file=sys.stderr)
+        return 1
+    except (OSError, ValueError, RuntimeError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

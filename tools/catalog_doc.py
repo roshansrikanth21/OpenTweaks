@@ -28,7 +28,7 @@ def main():
                     "|---|---|---|---|---|---|"]
         desc = t.description.replace("|", "\\|")
         out.append(f"| **{t.name}**<br>{desc} | {t.risk} | {t.impact} | {t.evidence} | "
-                   f"{RESTART[t.restart]} | {'no' if t.default_off_reason else 'yes'} |")
+                   f"{RESTART[t.restart]} | {'no' if t.default_off_reason else 'not on laptops' if t.laptop_off_reason else 'yes'} |")
     (ROOT / "docs" / "TWEAKS.md").write_text("\n".join(out) + "\n", encoding="utf-8")
     print(f"wrote docs/TWEAKS.md ({len(tweaks)} tweaks)")
 

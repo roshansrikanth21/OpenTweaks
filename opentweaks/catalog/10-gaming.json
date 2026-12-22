@@ -15,16 +15,16 @@
     {
       "id": "game-dvr-off",
       "name": "Background recording off",
-      "description": "Turns off Xbox Game Bar background recording (Game DVR), which keeps encoding the last few minutes of gameplay in the background.",
+      "description": "Turns off Windows' game capture (Xbox Game Bar / Game DVR), including background recording, which keeps encoding the last few minutes of gameplay.",
       "risk": "low", "impact": "medium", "evidence": "proven",
-      "notes": "A real gain only if background recording was on. Game Bar itself and its screenshots keep working.",
+      "notes": "A real gain only if background recording was on. Game Bar's own clips and recording (Win+Alt+R) may stop working too until you undo it, so skip this if you use them.",
       "actions": [
         {"type": "registry", "hive": "HKCU", "path": "System\\GameConfigStore",
          "values": {"GameDVR_Enabled": ["dword", 0]}},
         {"type": "registry", "hive": "HKCU", "path": "Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR",
          "values": {"AppCaptureEnabled": ["dword", 0]}},
         {"type": "registry", "hive": "HKLM", "path": "SOFTWARE\\Policies\\Microsoft\\Windows\\GameDVR",
-         "values": {"AllowGameDVR": ["dword", 0]}}
+         "values": {"AllowGameDVR": ["dword", 0]}, "retired": true}
       ]
     },
     {
@@ -45,10 +45,10 @@
       "description": "Switches older DirectX 10/11 games running windowed or borderless to the flip presentation model, which lowers latency and allows VRR.",
       "risk": "low", "impact": "medium", "evidence": "proven",
       "min_build": 22000,
-      "notes": "Windows 11 only. Replaces the whole DirectXUserGlobalSettings value; undo puts your old value back.",
+      "notes": "Windows 11 only. Same as Settings > Display > Graphics > Optimizations for windowed games. Other settings stored with it, like Auto HDR, are kept.",
       "actions": [
-        {"type": "registry", "hive": "HKCU", "path": "Software\\Microsoft\\DirectX\\UserGpuPreferences",
-         "values": {"DirectXUserGlobalSettings": ["sz", "SwapEffectUpgradeEnable=1;"]}}
+        {"type": "registry_kv", "hive": "HKCU", "path": "Software\\Microsoft\\DirectX\\UserGpuPreferences",
+         "name": "DirectXUserGlobalSettings", "key": "SwapEffectUpgradeEnable", "value": "1"}
       ]
     },
     {
@@ -115,6 +115,7 @@
       "restart": "reboot",
       "min_build": 22000,
       "notes": "Only does something together with the Timer tool or another program that raises the timer resolution. Costs some battery life.",
+      "laptop_off_reason": "A finer system-wide timer keeps the CPU from sleeping deeply, which costs battery life.",
       "actions": [
         {"type": "registry", "hive": "HKLM", "path": "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\kernel",
          "values": {"GlobalTimerResolutionRequests": ["dword", 1]}}

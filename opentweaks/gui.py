@@ -7,13 +7,12 @@ import sys
 import threading
 import tkinter as tk
 import tkinter.font as tkfont
-import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 import psutil
 
-from . import __version__, bench, booster, engine, reg, timer
+from . import __version__, bench, booster, engine, reg, secure, timer
 
 REPO_URL = "https://github.com/roshansrikanth21/OpenTweaks"
 
@@ -226,6 +225,12 @@ class App:
         self.f = Fonts()
         self.eng = engine.Engine()
         self.admin = engine.is_admin() or reg.sandboxed()
+        self.can_save = True  # without admin, the undo file is read-only once an admin run locked it
+        if not self.admin:
+            try:
+                self.eng.state.check_writable()
+            except engine.StateError:
+                self.can_save = False
         self.category = "All"
         self.query = tk.StringVar()
         self.selected: str | None = None
@@ -260,6 +265,49 @@ class App:
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.show("tweaks")
         self.refresh()
+        self._check_device_guard()
+        if self.eng.notices():
+            root.after(300, self._show_notices)
+
+    def _show_notices(self):
+        messagebox.showwarning("OpenTweaks", "\n\n".join(self.eng.notices()))
+        for d in secure.recoverable:
+            if messagebox.askyesno("Undo backups found", (
+                    f"{d}\n\nThis folder has undo backups. Add them to the list, so you can undo those "
+                    "tweaks?\n\nOnly say Yes if the folder is yours, for example because you moved it to "
+                    "another drive or ran OpenTweaks from another account.")):
+                self._import_undo(d)
+
+    def import_undo(self):
+        p = filedialog.askopenfilename(title="Undo file (state.json) from an older data folder",
+                                       filetypes=[("Undo file", "*.json")])
+        if p:
+            self._import_undo(Path(p))
+
+    def _import_undo(self, path):
+        try:
+            added = self.eng.import_undo(path)
+        except (OSError, ValueError) as e:
+            messagebox.showerror("Undo backups", str(e))
+            return
+        self._paint_states()
+        self.toast(f"Added undo backups for {len(added)} tweak(s)." if added else
+                   "Nothing new in that file.", GREEN if added else ACCENT)
+
+    def _check_device_guard(self):
+        """Asks Windows, off the UI thread, whether VBS / Memory Integrity are really
+        off, then repaints the tweaks that depend on it."""
+        if reg.sandboxed():
+            return
+        th = threading.Thread(target=engine.device_guard, daemon=True)
+        th.start()
+
+        def poll():
+            if th.is_alive():
+                self.root.after(250, poll)
+            elif any(self.eng.pending(t, wait=False) for t in self.eng.catalog if t.verify):
+                self._paint_states()
+        self.root.after(250, poll)
 
     # ---------------------------------------------------------------- setup
     def _load_images(self):
@@ -397,7 +445,8 @@ class App:
                                         "All tweaks are available.")
         else:
             title, color, icon, text = ("Limited mode", RED, G["warn"],
-                                        "Machine-wide tweaks are locked until you restart as admin.")
+                                        "Machine-wide tweaks are locked until you restart as admin."
+                                        if self.can_save else "Read-only until you restart as admin.")
         top = tk.Frame(mode, bg=SURFACE)
         top.pack(fill="x")
         tk.Label(top, text=icon, font=(self.f.icon, 11), fg=color, bg=SURFACE).pack(side="left")
@@ -582,7 +631,7 @@ class App:
         self.rows[t.id] = {"frame": r, "switch": sw}
 
     def _locked(self, t, s) -> bool:
-        return s == "n/a" or (t.needs_admin and not self.admin)
+        return s == "n/a" or not self.can_save or (t.needs_admin and not self.admin)
 
     def _paint_states(self):
         states = {t.id: self.eng.status(t) for t in self.eng.catalog}
@@ -592,6 +641,8 @@ class App:
             s = states[tid]
             locked = self._locked(t, s)
             img = "na" if s == "n/a" or (locked and s == "off") else s
+            if s == "on" and self.eng.pending(t, wait=False):
+                img = "partial"  # set, but Windows still has the feature running
             row["switch"].configure(image=self.img[img], cursor="arrow" if locked else "hand2")
         total = len(self.eng.catalog)
         on = sum(s == "on" for s in states.values())
@@ -599,8 +650,10 @@ class App:
         safe_left = sum(1 for t in self.eng.preset("safe") if states[t.id] not in ("on", "n/a"))
         self.s_on[0].configure(text=f"{on} / {total}")
         self.s_on[1].configure(text="switched on right now")
-        self.s_ours[0].configure(text=str(ours))
-        self.s_ours[1].configure(text="all can be undone" if ours else "nothing changed yet")
+        unknown = self.eng.state.read_only
+        self.s_ours[0].configure(text="?" if unknown else str(ours))
+        self.s_ours[1].configure(text="undo file can't be used" if unknown else
+                                 "all can be undone" if ours else "nothing changed yet")
         self.s_safe[0].configure(text=str(safe_left), fg=GREEN if safe_left == 0 else FG)
         self.s_safe[1].configure(text="low-risk tweaks not on yet" if safe_left else "safe set fully on")
         self.s_build[0].configure(text=f"Build {engine.windows_build()}")
@@ -666,6 +719,12 @@ class App:
 
         if t.default_off_reason:
             callout("Left out of the sets: " + t.default_off_reason, RED if t.risk == "high" else AMBER, G["warn"])
+        pending = self.eng.pending(t, wait=False)
+        if pending:
+            callout(pending, AMBER, G["warn"])
+        if t.laptop_off_reason and engine.is_laptop():
+            callout("Left out of the sets on laptops: " + t.laptop_off_reason
+                    + " Turn it on here if you play plugged in.", AMBER, G["warn"])
         if t.notes:
             callout(t.notes, ACCENT, G["about"])
         if t.restart != "none":
@@ -675,7 +734,7 @@ class App:
         self.section(d, "What it changes")
         ch = tk.Frame(d, bg=BG, padx=10, pady=8)
         ch.pack(fill="x", pady=(6, 14))
-        for a in t.actions:
+        for a in (a for a in t.actions if not a.retired):
             tk.Label(ch, text=a.describe(), font=self.f.mono, fg=DIM, bg=BG, wraplength=280,
                      justify="left").pack(anchor="w", pady=1)
 
@@ -692,13 +751,16 @@ class App:
         row = tk.Frame(d, bg=SURFACE)
         row.pack(anchor="w")
         self.btn(row, text, lambda: self.toggle(t.id), kind, icon).pack(side="left")
-        if ours and s != "on" and not self._locked(t, s):
-            # Stopped part-way by an error, or changed back by Windows: OpenTweaks
-            # still holds the originals, so offer to put them back.
+        if ours and s != "on" and self.can_save and (self.admin or not t.needs_admin):
+            # Stopped part-way by an error, changed back by Windows, or no longer offered
+            # on this Windows version: OpenTweaks still holds the originals, so offer to
+            # put them back.
             self.btn(row, "Undo", lambda: self.undo_one(t.id), "secondary", G["undo"]).pack(
                 side="left", padx=(8, 0))
         state_txt = {"on": ("On", GREEN), "off": ("Off", DIM), "partial": ("Partly on", AMBER),
                      "n/a": ("Not available", MUTED)}[s]
+        if s == "on" and pending:
+            state_txt = ("Set, but not in effect", AMBER)
         tk.Label(d, text=f"Current state: {state_txt[0]}" + ("  ·  changed by OpenTweaks" if ours else ""),
                  font=self.f.small, fg=state_txt[1], bg=SURFACE, wraplength=290,
                  justify="left").pack(anchor="w", pady=(8, 0))
@@ -747,15 +809,19 @@ class App:
             self._paint_states()
 
     def apply_preset(self, name: str):
-        picked = [t for t in self.eng.preset(name) if self.eng.status(t) not in ("on", "n/a")
-                  and (self.admin or not t.needs_admin)]
+        picked = [t for t in self.eng.preset(name)
+                  if (s := self.eng.status(t)) != "on" and not self._locked(t, s)]
+        skipped = [t for t in self.eng.laptop_skipped(name) if self.eng.status(t) not in ("on", "n/a")]
+        laptop = ("\n\nLeft out because this is a laptop (they cost battery life): "
+                  + ", ".join(t.name for t in skipped)
+                  + ". You can still turn them on one by one.") if skipped else ""
         if not picked:
-            self.toast("Everything in that set is already on (or needs admin).", ACCENT, G["about"])
+            self.toast("Everything in that set is already on (or needs admin)." + laptop, ACCENT, G["about"])
             return
         names = "\n".join("  • " + t.name for t in picked[:18])
         more = f"\n  …and {len(picked) - 18} more" if len(picked) > 18 else ""
         ans = messagebox.askyesnocancel(
-            "Apply set", f"Apply {len(picked)} tweaks?\n\n{names}{more}\n\n"
+            "Apply set", f"Apply {len(picked)} tweaks?\n\n{names}{more}{laptop}\n\n"
                          "Create a System Restore point first? (Yes = restore point + apply, "
                          "No = just apply)")
         if ans is None:
@@ -782,6 +848,9 @@ class App:
             self.toast(msg, AMBER if restart else GREEN)
 
     def undo_all(self):
+        if self.eng.state.read_only:
+            messagebox.showwarning("OpenTweaks", self.eng.state.notice)
+            return
         n = len(self.eng.state.ids())
         if not n:
             self.toast("OpenTweaks hasn't changed anything.", ACCENT, G["about"])
@@ -883,11 +952,11 @@ class App:
         self.b_proc["values"] = sorted(seen) or booster.DEFAULT_GAMES
 
     def _bench_refresh(self):
-        pm = bench.find_presentmon()
+        pm, why = bench.presentmon_status()
         self.b_pm_dot.configure(fg=GREEN if pm else AMBER)
-        self.b_pm.configure(text=f"PresentMon found: {pm}" if pm else
-                            "PresentMon not found. Get it free from github.com/GameTechDev/PresentMon "
-                            "(Intel, MIT licence), or import a CSV from CapFrameX / PresentMon.")
+        self.b_pm.configure(text=why if pm else
+                            f"{why} Get PresentMon free from github.com/GameTechDev/PresentMon "
+                            "(Intel, MIT licence) and choose it, or import a CSV from CapFrameX / PresentMon.")
         self.b_tree.delete(*self.b_tree.get_children())
         labels = []
         runs = bench.sessions()
@@ -911,7 +980,10 @@ class App:
     def bench_choose_pm(self):
         p = filedialog.askopenfilename(title="PresentMon.exe", filetypes=[("PresentMon", "*.exe")])
         if p:
-            bench.set_presentmon(p)
+            try:
+                bench.set_presentmon(p)
+            except (OSError, ValueError) as e:
+                messagebox.showerror("PresentMon", f"Can't use that file: {e}")
             self._bench_refresh()
 
     def bench_import(self):
@@ -1137,7 +1209,12 @@ class App:
                 "games": lines(self.bo_games), "targets": lines(self.bo_targets)}
 
     def booster_save(self):
-        booster.save_config(self._booster_cfg())
+        try:
+            booster.save_config(self._booster_cfg())
+        except OSError as e:
+            messagebox.showerror("Booster", f"Can't save the lists: {e.strerror or e}. "
+                                            "Restart OpenTweaks as administrator.")
+            return
         self._blog("settings saved")
         self.toast("Booster settings saved.", GREEN, G["save"])
 
@@ -1171,9 +1248,10 @@ class App:
                  fg=DIM, bg=BG).pack(anchor="w")
         links = tk.Frame(txt, bg=BG)
         links.pack(anchor="w", pady=(10, 0))
-        self.btn(links, "Source on GitHub", lambda: webbrowser.open(REPO_URL), "primary", G["link"]).pack(side="left")
-        self.btn(links, "Open data folder", lambda: os.startfile(str(engine.data_dir())),
+        self.btn(links, "Source on GitHub", lambda: secure.open_in_explorer(REPO_URL), "primary", G["link"]).pack(side="left")
+        self.btn(links, "Open data folder", lambda: secure.open_in_explorer(str(engine.data_dir())),
                  icon=G["folder"]).pack(side="left", padx=8)
+        self.btn(links, "Import undo file", self.import_undo, icon=G["import"]).pack(side="left")
 
         grid = tk.Frame(page, bg=BG)
         grid.pack(fill="x")
@@ -1210,6 +1288,26 @@ class App:
         self.root.destroy()
 
 
+def new_root() -> tk.Tk:
+    """tk.Tk(), but Tcl only loads its own files. By default it also looks for modules in
+    a lib folder next to the exe's parent folder and wherever TCL* variables say, and runs
+    what it finds, here as administrator."""
+    for k in list(os.environ):
+        if k.upper().startswith(("TCL", "TK")) and k.upper() not in ("TCL_LIBRARY", "TK_LIBRARY"):
+            del os.environ[k]
+    base = getattr(sys, "_MEIPASS", None)
+    if not base:
+        return tk.Tk()
+    root = tk.Tk(useTk=False)
+    root.tk.eval("::tcl::tm::path remove {*}[::tcl::tm::path list]")
+    mods = Path(base) / "tcl8"
+    for d in sorted(mods.iterdir()) if mods.is_dir() else []:
+        root.tk.call("::tcl::tm::path", "add", d.as_posix())
+    root.tk.eval("set auto_path [list $tcl_library]")
+    root.loadtk()
+    return root
+
+
 def main() -> int:
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
@@ -1219,11 +1317,17 @@ def main() -> int:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("OpenTweaks.OpenTweaks")
     except (AttributeError, OSError):
         pass
-    root = tk.Tk()
+    root = new_root()
     try:
         root.iconbitmap(default=str(_assets() / "icon.ico"))
     except tk.TclError:
         pass
-    App(root)
+    try:
+        App(root)
+    except (OSError, ValueError) as e:  # e.g. the data folder can't be made safe to use
+        root.withdraw()
+        messagebox.showerror("OpenTweaks can't start", str(e))
+        root.destroy()
+        return 1
     root.mainloop()
     return 0

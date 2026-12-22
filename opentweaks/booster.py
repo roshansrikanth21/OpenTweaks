@@ -17,6 +17,7 @@ import time
 import psutil
 
 from .engine import data_dir
+from .secure import system_exe
 
 DEFAULT_GAMES = [
     "FortniteClient-Win64-Shipping.exe", "VALORANT-Win64-Shipping.exe", "cs2.exe",
@@ -96,7 +97,7 @@ class Booster:
             try:
                 if self.cfg["mode"] == "close":
                     # No /F: the app gets a normal close request and can save.
-                    subprocess.run(["taskkill", "/PID", str(p.pid)],
+                    subprocess.run([system_exe("taskkill.exe"), "/PID", str(p.pid)],
                                    capture_output=True, creationflags=0x08000000)
                 else:
                     p.suspend()

@@ -8,25 +8,24 @@ in most games is 2-5%, so smaller differences are not a real result.
 from __future__ import annotations
 
 import csv
-import glob
+import hashlib
 import json
 import math
 import os
-import shutil
 import statistics
 import subprocess
-import sys
 import time
 from pathlib import Path
 
-from .engine import data_dir
+from .engine import data_dir, data_dir_is_trusted
 
 FRAMETIME_COLUMNS = ("MsBetweenPresents", "msBetweenPresents", "FrameTime")
 
 
-def bench_dir() -> Path:
+def bench_dir(create: bool = True) -> Path:
     d = data_dir() / "bench"
-    d.mkdir(parents=True, exist_ok=True)
+    if create:
+        d.mkdir(parents=True, exist_ok=True)
     return d
 
 
@@ -34,33 +33,66 @@ def _settings_path() -> Path:
     return data_dir() / "settings.json"
 
 
+def _sha256(path: str | Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _settings() -> dict:
+    if not data_dir_is_trusted():
+        return {}  # it names an exe to run as admin
+    try:
+        s = json.loads(_settings_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return s if isinstance(s, dict) else {}
+
+
 def set_presentmon(path: str) -> None:
-    p = _settings_path()
-    s = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
-    s["presentmon"] = path
-    p.write_text(json.dumps(s, indent=2), encoding="utf-8")
+    """Copies the PresentMon exe the user picked into the data folder, which only
+    admins can write to, and runs that copy from then on. The download itself sits
+    in a folder where any program could swap it or put a DLL next to it."""
+    src = Path(path).resolve()
+    data = src.read_bytes()
+    if data[:2] != b"MZ":
+        raise ValueError(f"{src.name} is not a Windows program.")
+    dest = data_dir() / "tools" / "PresentMon.exe"
+    dest.parent.mkdir(exist_ok=True)
+    tmp = dest.with_suffix(".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, dest)
+    s = _settings()
+    s.update(presentmon=str(dest), presentmon_source=str(src),
+             presentmon_sha256=hashlib.sha256(data).hexdigest())
+    _settings_path().write_text(json.dumps(s, indent=2), encoding="utf-8")
+
+
+def presentmon_status() -> tuple[str | None, str]:
+    """(path to run or None, message for the user). OpenTweaks only runs its copy of
+    the PresentMon the user picked: it never searches folders, since it runs as
+    administrator."""
+    s = _settings()
+    path, want = s.get("presentmon"), s.get("presentmon_sha256")
+    if not path:
+        return None, "No PresentMon chosen yet."
+    if not want:  # chosen in 0.1.1 or older
+        return None, "Choose PresentMon.exe again: OpenTweaks now keeps its own copy of it."
+    if not Path(path).is_file():
+        return None, f"OpenTweaks' copy of PresentMon is gone ({path}). Choose it again."
+    try:
+        ok = _sha256(path) == want
+    except OSError as e:
+        return None, f"Can't read {path} ({e.strerror or e})."
+    if not ok:
+        return None, f"{path} was changed, so OpenTweaks won't run it. Choose PresentMon again."
+    return path, f"PresentMon ready (from {s.get('presentmon_source', path)})"
 
 
 def find_presentmon() -> str | None:
-    env = os.environ.get("OPENTWEAKS_PRESENTMON")
-    if env and Path(env).is_file():
-        return env
-    try:
-        saved = json.loads(_settings_path().read_text(encoding="utf-8")).get("presentmon")
-        if saved and Path(saved).is_file():
-            return saved
-    except (OSError, ValueError):
-        pass
-    roots = [Path(sys.executable).parent, Path(sys.executable).parent / "tools",
-             Path(__file__).resolve().parent.parent / "tools", data_dir() / "tools"]
-    for r in roots:
-        hits = sorted(glob.glob(str(r / "PresentMon*.exe")))
-        if hits:
-            return hits[-1]
-    for name in ("PresentMon.exe", "PresentMon"):
-        if (p := shutil.which(name)):
-            return p
-    return None
+    return presentmon_status()[0]
 
 
 # ------------------------------------------------------------------ analysis
@@ -136,7 +168,7 @@ def save_session(label: str, st: dict, app: str, source: str) -> Path:
 
 def sessions() -> list[dict]:
     out = []
-    for p in sorted(bench_dir().glob("*.json")):
+    for p in sorted(bench_dir(create=False).glob("*.json")):
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
             d["file"] = str(p)
@@ -185,12 +217,13 @@ def record(process: str, seconds: int, label: str, presentmon: str | None = None
            delay: int = 0) -> dict:
     """Captures `seconds` of frames from a running game with PresentMon 2.x.
     Needs admin (or membership of 'Performance Log Users')."""
-    exe = presentmon or find_presentmon()
+    if presentmon:
+        set_presentmon(presentmon)
+    exe, why = presentmon_status()
     if not exe:
         raise FileNotFoundError(
-            "PresentMon not found. Download PresentMon from "
-            "https://github.com/GameTechDev/PresentMon/releases and put the .exe in "
-            f"{data_dir() / 'tools'} or set OPENTWEAKS_PRESENTMON.")
+            f"{why} Download PresentMon from https://github.com/GameTechDev/PresentMon/releases, "
+            "then choose it in the Benchmark tab or run `bench record --presentmon <path>`.")
     out_csv = bench_dir() / f"{time.strftime('%Y%m%d-%H%M%S')}_{label}.csv"
     args = [exe, "--process_name", process, "--output_file", str(out_csv),
             "--timed", str(seconds), "--terminate_after_timed",

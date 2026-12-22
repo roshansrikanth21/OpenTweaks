@@ -78,7 +78,8 @@
       "risk": "low", "impact": "none", "evidence": "situational",
       "restart": "logoff",
       "min_build": 22000,
-      "notes": "Newer builds ship Copilot as a normal app, which this does not remove.",
+      "max_build": 26099,
+      "notes": "Only for Windows 11 23H2 and older. From 24H2 Copilot is a normal app with no sidebar; uninstall it in Settings > Apps instead.",
       "actions": [
         {"type": "registry", "hive": "HKCU", "path": "Software\\Policies\\Microsoft\\Windows\\WindowsCopilot",
          "values": {"TurnOffWindowsCopilot": ["dword", 1]}}

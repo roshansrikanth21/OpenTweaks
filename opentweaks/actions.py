@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 import subprocess
 
-from . import reg
+from . import reg, secure
 
 _NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW
 
@@ -33,6 +33,9 @@ class Action:
     # Whether the last apply() changed anything on the PC (False when every
     # setting already had the wanted value). Subclasses set it on each apply.
     wrote = True
+    # A retired action is kept only so backups made by older versions can still
+    # be undone: it is never applied and doesn't count towards status.
+    retired = False
 
     def applicable(self) -> bool:
         return True
@@ -67,7 +70,10 @@ class RegistryValue(Action):
         self.name = name
         self.desired = desired  # {"type": "dword", "data": 1} or None
         self.only_if_key_exists = only_if_key_exists or "*" in path
-        self.needs_admin = self.hive != "HKCU"
+        # HKCU\Software\Policies is read-only for standard (non-elevated) tokens.
+        self.needs_admin = self.hive != "HKCU" or path.lower().startswith("software\\policies")
+
+    _backup_extra: dict = {}
 
     def _targets(self) -> list[str]:
         paths = reg.expand(self.hive, self.path) if "*" in self.path else [self.path]
@@ -95,6 +101,23 @@ class RegistryValue(Action):
     def _matches(self, current) -> bool:
         return self._same(current, self.desired)
 
+    def _want(self, current):
+        """The value to write, given what is there now (None = delete it)."""
+        return self.desired
+
+    def _owns(self, p: str) -> bool:
+        """Whether p is a key this action writes (its path, with '*' matching one level)."""
+        want, got = self.path.lower().split("\\"), str(p).lower().split("\\")
+        return len(want) == len(got) and all(w in ("*", g) for w, g in zip(want, got))
+
+    def _check_backup(self, backup) -> dict:
+        backup = backup or {}
+        bad = [p for p in backup if not self._owns(p)]
+        if bad:
+            raise ValueError(f"the undo backup names a key this tweak doesn't change ({bad[0]}); "
+                             "not touching it")
+        return backup
+
     def _blocked(self, p: str, e: PermissionError) -> PermissionError:
         return PermissionError(
             f"Windows blocked the change to {self.hive}\\{p} : {self.name} ({e.strerror or e}). "
@@ -115,6 +138,7 @@ class RegistryValue(Action):
                 backup[p] = {
                     "value": current,
                     "missing_depth": reg.missing_depth(self.hive, p),
+                    **self._backup_extra,
                 }
             # Already as wanted: don't write. Some keys (for example the Widgets
             # policy, guarded by Windows' UCPD driver) refuse every write, even
@@ -122,11 +146,11 @@ class RegistryValue(Action):
             if self._matches(current):
                 continue
             try:
-                if self.desired is None:
+                want = self._want(current)
+                if want is None:
                     reg.delete_value(self.hive, p, self.name)
                 else:
-                    reg.write_value(self.hive, p, self.name,
-                                    self.desired["type"], self.desired["data"])
+                    reg.write_value(self.hive, p, self.name, want["type"], want["data"])
                 written.add(p)
             except BaseException as e:  # incl. Ctrl+C: hand over what changed, then re-raise
                 if new:
@@ -162,7 +186,7 @@ class RegistryValue(Action):
         return backup
 
     def revert(self, backup) -> None:
-        for p, orig in (backup or {}).items():
+        for p, orig in self._check_backup(backup).items():
             value = orig.get("value")
             try:
                 if not self._same(reg.read_value(self.hive, p, self.name), value):
@@ -180,6 +204,89 @@ class RegistryValue(Action):
             return f"{self.hive}\\{self.path} : delete {self.name}"
         return (f"{self.hive}\\{self.path} : {self.name} = "
                 f"{self.desired['data']} ({self.desired['type']})")
+
+
+def _kv_pairs(text) -> list[list[str]]:
+    out = []
+    for part in str(text or "").split(";"):
+        part = part.strip()
+        if part:
+            k, eq, v = part.partition("=")
+            out.append([k.strip(), v.strip() if eq else None])
+    return out
+
+
+def _kv_join(pairs) -> str:
+    return "".join(f"{k};" if v is None else f"{k}={v};" for k, v in pairs)
+
+
+class RegistryKeyValueString(RegistryValue):
+    """Sets one key=value pair inside a 'A=1;B=2;' string value and keeps every
+    other pair, e.g. SwapEffectUpgradeEnable inside DirectXUserGlobalSettings,
+    which also holds Auto HDR and VRR settings."""
+
+    _backup_extra = {"kv": True}  # 0.1.1 replaced the whole string; its backups lack this
+
+    def __init__(self, hive, path, name, key, value):
+        super().__init__(hive, path, name, {"type": "sz", "data": f"{key}={value};"})
+        self.key, self.value = key, str(value)
+
+    def _get(self, current, key):
+        if current is None:
+            return None
+        return next((v for k, v in _kv_pairs(current["data"]) if k.lower() == key.lower()), None)
+
+    def _matches(self, current) -> bool:
+        return self._get(current, self.key) == self.value
+
+    def _with(self, current, value) -> list[list[str]]:
+        """current's pairs with ours set to value, in its old place (None removes it)."""
+        out, done = [], value is None
+        for k, v in _kv_pairs(current["data"] if current else ""):
+            if k.lower() != self.key.lower():
+                out.append([k, v])
+            elif not done:
+                out.append([k, value])
+                done = True
+        return out if done else out + [[self.key, value]]
+
+    def _want(self, current):
+        text = current is not None and current["type"] in ("sz", "expand_sz")
+        return {"type": current["type"] if text else "sz",
+                "data": _kv_join(self._with(current if text else None, self.value))}
+
+    def revert(self, backup) -> None:
+        for p, orig in self._check_backup(backup).items():
+            value = orig.get("value")
+            cur = reg.read_value(self.hive, p, self.name)
+            try:
+                whole = not orig.get("kv")  # 0.1.1 wrote just our pair over everything
+                if self._same(cur, self.desired if whole else self._want(value)):
+                    target = value  # as apply left it: put the original back exactly
+                elif self._same(cur, value):
+                    target = value
+                else:
+                    # Something else changed it since: put back only what we changed.
+                    pairs = self._with(cur, self._get(value, self.key))
+                    if whole and cur is not None and value is not None:
+                        have = {k.lower() for k, _ in pairs} | {self.key.lower()}
+                        pairs += [kv for kv in _kv_pairs(value["data"]) if kv[0].lower() not in have]
+                    keep_empty = cur is not None and value is not None
+                    target = ({"type": (cur or value)["type"], "data": _kv_join(pairs)}
+                              if pairs or keep_empty else None)
+                if not self._same(cur, target):
+                    if target is None:
+                        reg.delete_value(self.hive, p, self.name)
+                    else:
+                        reg.write_value(self.hive, p, self.name, target["type"], target["data"])
+                if value is None and target is None:
+                    reg.delete_created_keys(self.hive, p, orig.get("missing_depth", 0))
+            except PermissionError as e:
+                raise self._blocked(p, e) from e
+
+    def describe(self) -> str:
+        return (f"{self.hive}\\{self.path} : {self.name} gets {self.key}={self.value} "
+                "(other settings in it are kept)")
 
 
 SERVICE_START = {"boot": 0, "system": 1, "auto": 2, "manual": 3, "disabled": 4}
@@ -201,7 +308,7 @@ class ServiceStart(RegistryValue):
         backup = super().apply(backup)
         if self.start == "disabled" and not reg.sandboxed():
             try:
-                _run(["sc.exe", "stop", self.service])
+                _run([secure.system_exe("sc.exe"), "stop", self.service])
             except (RuntimeError, OSError):
                 pass  # already stopped, cannot be stopped live, or sc.exe unavailable
         return backup
@@ -229,26 +336,26 @@ class PowerCfg:
         if reg.sandboxed():
             v = reg.read_value("HKLM", self._SB, "Active")
             return v["data"] if v else PLAN_GUIDS["balanced"]
-        return _GUID.search(_run(["powercfg", "/getactivescheme"])).group(0).lower()
+        return _GUID.search(_run([secure.system_exe("powercfg.exe"), "/getactivescheme"])).group(0).lower()
 
     def schemes(self) -> list[str]:
         if reg.sandboxed():
             v = reg.read_value("HKLM", self._SB, "Schemes")
             return list(v["data"]) if v else [PLAN_GUIDS["balanced"], PLAN_GUIDS["high"]]
-        return [g.lower() for g in _GUID.findall(_run(["powercfg", "/list"]))]
+        return [g.lower() for g in _GUID.findall(_run([secure.system_exe("powercfg.exe"), "/list"]))]
 
     def set_active(self, guid: str) -> None:
         if reg.sandboxed():
             reg.write_value("HKLM", self._SB, "Active", "sz", guid)
             return
-        _run(["powercfg", "/setactive", guid])
+        _run([secure.system_exe("powercfg.exe"), "/setactive", guid])
 
     def duplicate(self, base: str) -> str:
         if reg.sandboxed():
             new = "0badc0de-0000-4000-8000-" + base[-12:]
             reg.write_value("HKLM", self._SB, "Schemes", "multi_sz", self.schemes() + [new])
             return new
-        return _GUID.findall(_run(["powercfg", "-duplicatescheme", base]))[-1].lower()
+        return _GUID.findall(_run([secure.system_exe("powercfg.exe"), "-duplicatescheme", base]))[-1].lower()
 
     def delete(self, guid: str) -> None:
         if reg.sandboxed():
@@ -256,7 +363,7 @@ class PowerCfg:
                             [g for g in self.schemes() if g != guid])
             return
         try:
-            _run(["powercfg", "/delete", guid])
+            _run([secure.system_exe("powercfg.exe"), "/delete", guid])
         except RuntimeError:
             pass
 
@@ -318,6 +425,9 @@ def from_json(spec: dict) -> list[Action]:
          "values": {"Name": ["dword", 1], "Other": null}}
         {"type": "service", "service": "DiagTrack", "start": "disabled"}
         {"type": "powerplan", "plan": "ultimate"}
+        {"type": "registry_kv", "hive": "HKCU", "path": "...", "name": "Value",
+         "key": "Pair", "value": "1"}       one pair inside a 'A=1;B=2;' string
+    Add "retired": true to keep undoing backups of an action no longer applied.
     """
     t = spec["type"]
     if t == "registry":
@@ -326,9 +436,16 @@ def from_json(spec: dict) -> list[Action]:
             desired = None if val is None else {"type": val[0], "data": val[1]}
             out.append(RegistryValue(spec["hive"], spec["path"], name, desired,
                                      spec.get("only_if_key_exists", False)))
-        return out
-    if t == "service":
-        return [ServiceStart(spec["service"], spec["start"])]
-    if t == "powerplan":
-        return [PowerPlan(spec["plan"])]
-    raise ValueError(f"unknown action type {t}")
+    elif t == "registry_kv":
+        out = [RegistryKeyValueString(spec["hive"], spec["path"], spec["name"],
+                                      spec["key"], spec["value"])]
+    elif t == "service":
+        out = [ServiceStart(spec["service"], spec["start"])]
+    elif t == "powerplan":
+        out = [PowerPlan(spec["plan"])]
+    else:
+        raise ValueError(f"unknown action type {t}")
+    if spec.get("retired"):
+        for a in out:
+            a.retired = True
+    return out

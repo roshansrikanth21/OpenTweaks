@@ -9,22 +9,22 @@ Every tweak OpenTweaks ships, generated from `opentweaks/catalog/` by `tools/cat
 | Tweak | Risk | Impact | Evidence | Restart | In presets |
 |---|---|---|---|---|---|
 | **Game Mode on**<br>Turns on Windows Game Mode, which holds back Windows Update installs and driver installs and gives the game priority while it runs. | low | low | proven | – | yes |
-| **Background recording off**<br>Turns off Xbox Game Bar background recording (Game DVR), which keeps encoding the last few minutes of gameplay in the background. | low | medium | proven | – | yes |
+| **Background recording off**<br>Turns off Windows' game capture (Xbox Game Bar / Game DVR), including background recording, which keeps encoding the last few minutes of gameplay. | low | medium | proven | – | yes |
 | **Hardware-accelerated GPU scheduling**<br>Lets the graphics card manage its own memory and work queue instead of the CPU doing it. | low | low | situational | restart | yes |
 | **Optimizations for windowed games**<br>Switches older DirectX 10/11 games running windowed or borderless to the flip presentation model, which lowers latency and allows VRR. | low | medium | proven | – | yes |
 | **Fullscreen optimizations off (global)**<br>Makes exclusive-fullscreen games use real exclusive fullscreen instead of Windows' optimized borderless mode. | medium | low | weak | – | no |
 | **MMCSS 'Games' task priority**<br>Raises the CPU, GPU and disk priority Windows gives to threads registered with the multimedia scheduler under the 'Games' task. | low | low | weak | – | yes |
 | **Less CPU reserved for background tasks**<br>Lowers the share of CPU the multimedia scheduler keeps for low-priority work from 20% to 10% (the lowest value Windows accepts). | low | low | situational | – | yes |
 | **Foreground CPU time slices (0x26)**<br>Sets Win32PrioritySeparation to 0x26: short, fixed CPU time slices with a 3x boost for the window in front. | low | low | weak | – | yes |
-| **Global timer resolution requests**<br>Since Windows 10 2004, a program's timer-resolution request only affects that program. This brings back the old behaviour, where one request (like the Timer tool) applies to the whole system. | medium | low | situational | restart | yes |
+| **Global timer resolution requests**<br>Since Windows 10 2004, a program's timer-resolution request only affects that program. This brings back the old behaviour, where one request (like the Timer tool) applies to the whole system. | medium | low | situational | restart | not on laptops |
 
 ## Power
 
 | Tweak | Risk | Impact | Evidence | Restart | In presets |
 |---|---|---|---|---|---|
-| **High performance power plan**<br>Switches to the High performance plan, which keeps the CPU from dropping to its lowest clock speeds. | low | medium | proven | – | yes |
+| **High performance power plan**<br>Switches to the High performance plan, which keeps the CPU from dropping to its lowest clock speeds. | low | medium | proven | – | not on laptops |
 | **Ultimate Performance power plan**<br>Creates and switches to the hidden Ultimate Performance plan, which also turns off most power-saving timers. | medium | low | situational | – | no |
-| **Power throttling off**<br>Stops Windows from running background processes in low-power (EcoQoS) mode. | medium | low | situational | – | yes |
+| **Power throttling off**<br>Stops Windows from running background processes in low-power (EcoQoS) mode. | medium | low | situational | – | not on laptops |
 
 ## Input
 
