@@ -33,7 +33,7 @@ much each one is likely to help, and lets you measure the result yourself.
 | **Read-back** | Every switch shows the real state of your PC, including settings that were already on before OpenTweaks. `status` tells you if Windows Update reset something. |
 | **Benchmark** | Records frame times with [PresentMon](https://github.com/GameTechDev/PresentMon). Reports average FPS, 1% and 0.1% lows, frame-time spread and stutters, compares *before* against *after*, and tells you when a difference is just run-to-run noise. It also imports PresentMon and CapFrameX CSVs. |
 | **Timer resolution** | Measures how long `Sleep(1)` really takes and can hold 0.5 ms. Paid tools sell this as an "input delay reducer". |
-| **Game booster** | When a game starts, it pauses or politely closes the apps you choose, then brings them back when the game exits. Launchers, anti-cheat and Windows itself are never touched. |
+| **Game booster** | When a game starts, it pauses or politely closes the apps you choose, then brings them back when the game exits. If OpenTweaks is killed meanwhile, Windows 11 resumes them right away, and on Windows 10 the next start does. Launchers, anti-cheat and Windows itself are never touched. |
 | **Presets** | *Safe* (low risk only) and *balanced* (low + medium). On a laptop, tweaks that cost battery life are left out. High-risk tweaks, and tweaks with mixed results, are never in a preset and ask before they apply. |
 | **Sandbox mode** | Set `OPENTWEAKS_SANDBOX=1` to send every change to a throwaway registry key instead of Windows. |
 
@@ -99,7 +99,8 @@ $env:OPENTWEAKS_SANDBOX = "1"
 python -m opentweaks
 ```
 
-Every registry, service and power-plan change then goes to `HKCU\Software\OpenTweaksSandbox`.
+Every registry, service and power-plan change then goes to `HKCU\Software\OpenTweaksSandbox`, and
+the booster only says what it would pause or close.
 
 ## How to test a tweak properly
 
@@ -166,6 +167,7 @@ opentweaks/
   secure.py     admin-only data folder, full paths for Windows' own tools
   bench.py      PresentMon capture and frame-time statistics
   timer.py      timer resolution query, hold and Sleep(1) measurement
+  instance.py   one copy at a time
   booster.py    pause or close apps while a game runs
   gui.py        the window
   cli.py        the command line

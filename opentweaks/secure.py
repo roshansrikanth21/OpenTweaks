@@ -347,7 +347,7 @@ def _copy_trusted(old: Path, new: Path) -> list[tuple[str, str]]:
         base = _final_path(h)
     finally:
         _k32.CloseHandle(h)
-    names = ["state.json", "booster.json"]
+    names = ["state.json", "booster.json", "booster-suspended.json"]
     try:
         names += [f"bench\\{n}" for n in sorted(os.listdir(old / "bench"))
                   if n.lower().endswith((".csv", ".json"))]
@@ -429,7 +429,7 @@ def _move_aside(d: Path) -> Path:
     except OSError as e:
         raise SecureError(f"OpenTweaks needs to replace {d} with a folder only administrators can change, "
                           f"but Windows won't let it be renamed ({e.strerror or e}). Close programs or "
-                          "windows that have it open, or restart Windows, then start OpenTweaks again. "
+                          "windows that have it open (OpenTweaks itself too), or restart Windows, then start it again. "
                           "If that doesn't help, rename or delete the folder yourself.") from e
     return dest
 

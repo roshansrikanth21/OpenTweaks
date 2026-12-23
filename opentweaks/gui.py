@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import queue
 import sys
 import threading
 import tkinter as tk
@@ -12,7 +13,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import psutil
 
-from . import __version__, bench, booster, engine, reg, secure, timer
+from . import __version__, bench, booster, engine, instance, reg, secure, timer
 
 REPO_URL = "https://github.com/roshansrikanth21/OpenTweaks"
 
@@ -50,15 +51,15 @@ def _assets() -> Path:
     return root / "opentweaks" / "assets"
 
 
-def relaunch_as_admin() -> None:
+def relaunch_as_admin() -> bool:
+    """False if the user said no at the UAC prompt."""
     if getattr(sys, "frozen", False):
         exe, params = sys.executable, ""
     else:
         exe, params = sys.executable, "-m opentweaks gui"
     cwd = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     r = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, params, cwd, 1)
-    if r > 32:
-        sys.exit(0)
+    return r > 32
 
 
 def _dark_titlebar(root: tk.Tk) -> None:
@@ -220,8 +221,9 @@ class App:
     PAGES = (("tweaks", "Tweaks"), ("bench", "Benchmark"), ("timer", "Timer"),
              ("boost", "Booster"), ("about", "About"))
 
-    def __init__(self, root: tk.Tk):
+    def __init__(self, root: tk.Tk, lock: instance.Lock | None = None):
         self.root = root
+        self.lock = lock
         self.f = Fonts()
         self.eng = engine.Engine()
         self.admin = engine.is_admin() or reg.sandboxed()
@@ -266,6 +268,8 @@ class App:
         self.show("tweaks")
         self.refresh()
         self._check_device_guard()
+        if lock and lock.held and (n := booster.resume_leftovers(self._blog)):
+            self.toast(f"Resumed {n} app process(es) the booster had left paused.", GREEN, G["boost"])
         if self.eng.notices():
             root.after(300, self._show_notices)
 
@@ -454,7 +458,7 @@ class App:
         tk.Label(mode, text=text, font=self.f.small, fg=DIM, bg=SURFACE, wraplength=168,
                  justify="left").pack(anchor="w", pady=(6, 0))
         if not self.admin:
-            self.btn(mode, "Restart as admin", relaunch_as_admin, "primary", G["admin"]).pack(
+            self.btn(mode, "Restart as admin", self.restart_as_admin, "primary", G["admin"]).pack(
                 fill="x", pady=(10, 0))
 
     def _nav_paint(self, key, hover=False):
@@ -1177,6 +1181,8 @@ class App:
         self.bo_log = tk.Text(logc, height=5, bg=SURFACE, fg=DIM, bd=0, font=self.f.mono,
                               highlightthickness=0, pady=4)
         self.bo_log.pack(fill="x", pady=(4, 0))
+        self.bo_messages: queue.SimpleQueue[str] = queue.SimpleQueue()
+        self._show_blog()
 
     def _bo_set_mode(self, mode):
         self.bo_mode.set(mode)
@@ -1219,10 +1225,15 @@ class App:
         self.toast("Booster settings saved.", GREEN, G["save"])
 
     def _blog(self, msg):
-        def add():
-            self.bo_log.insert("end", msg + "\n")
+        # Called from the booster's thread. It must not touch Tk: a Tk call from there waits
+        # for this thread, which may itself be waiting for the booster to stop.
+        self.bo_messages.put(msg)
+
+    def _show_blog(self):
+        while not self.bo_messages.empty():
+            self.bo_log.insert("end", self.bo_messages.get() + "\n")
             self.bo_log.see("end")
-        self.root.after(0, add)
+        self.root.after(200, self._show_blog)
 
     def booster_toggle(self):
         if self.booster:
@@ -1280,6 +1291,24 @@ class App:
                      justify="left").pack(anchor="w")
 
     # ---------------------------------------------------------------- shutdown
+    def restart_as_admin(self):
+        if self.booster:
+            self.booster_toggle()  # resume paused apps before handing over
+        if self.lock:
+            self.lock.release()  # the new copy needs it
+        if relaunch_as_admin():
+            self.on_close()
+            return
+        if self.lock:
+            try:
+                self.lock = instance.acquire("window")
+                self.eng.state = engine.State()  # a command may have changed it meanwhile
+            except (OSError, RuntimeError) as e:
+                messagebox.showerror("OpenTweaks", f"{e}.")
+                self.on_close()
+                return
+            self._paint_states()
+
     def on_close(self):
         if self.booster:
             self.booster.stop()
@@ -1317,17 +1346,38 @@ def main() -> int:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("OpenTweaks.OpenTweaks")
     except (AttributeError, OSError):
         pass
+    try:
+        lock = instance.acquire_or_show()
+        if lock is None:
+            return 0
+    except instance.AlreadyRunning as e:
+        _box(f"{e}.")
+        return 1
+    except OSError as e:  # e.g. the data folder can't be made safe to use
+        _box(str(e), error=True)
+        return 1
+    try:
+        return _run(lock)
+    finally:
+        lock.release()
+
+
+def _box(text: str, error: bool = False) -> None:
+    """A message box that needs no Tk window. 0x40000 = on top."""
+    ctypes.windll.user32.MessageBoxW(None, text, "OpenTweaks", 0x40000 | (0x10 if error else 0x40))
+
+
+def _run(lock: instance.Lock) -> int:
     root = new_root()
     try:
         root.iconbitmap(default=str(_assets() / "icon.ico"))
     except tk.TclError:
         pass
     try:
-        App(root)
-    except (OSError, ValueError) as e:  # e.g. the data folder can't be made safe to use
-        root.withdraw()
-        messagebox.showerror("OpenTweaks can't start", str(e))
+        App(root, lock)
+    except (OSError, ValueError) as e:
         root.destroy()
+        _box(f"OpenTweaks can't start: {e}", error=True)
         return 1
     root.mainloop()
     return 0

@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import sys
 import time
 
-from . import __version__, bench, booster, engine, reg, secure, timer
+from . import __version__, bench, booster, engine, instance, reg, secure, timer
 
 COLORS = {"on": "\x1b[32m", "off": "\x1b[90m", "partial": "\x1b[33m", "n/a": "\x1b[90m"}
 RESET = "\x1b[0m"
@@ -197,12 +198,22 @@ def cmd_boost(eng, args):
     if args.mode:
         cfg["mode"] = args.mode
     b = booster.Booster(cfg)
+
+    @ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_uint)
+    def closing(event):  # Ctrl+Break, console window closed, sign-out, shutdown
+        if event != 0:  # 0 is Ctrl+C, which Python turns into KeyboardInterrupt
+            b.stop()
+        return 0  # carry on closing
+    ctypes.windll.kernel32.SetConsoleCtrlHandler(closing, True)
     b.start()
     print("Ctrl+C to stop (paused apps are resumed).")
     try:
         while True:
             time.sleep(1)
     except KeyboardInterrupt:
+        pass
+    finally:
+        ctypes.windll.kernel32.SetConsoleCtrlHandler(closing, False)
         b.stop()
     return 0
 
@@ -277,7 +288,12 @@ def main(argv=None) -> int:
         "restore-point": cmd_restore_point, "import-undo": cmd_import_undo, "timer": cmd_timer, "bench": cmd_bench,
         "boost": cmd_boost,
     }[args.cmd]
+    lock = None
     try:
+        if args.cmd in ("apply", "revert", "import-undo", "boost"):  # these change the undo file or pause apps
+            lock = instance.acquire("command")
+            if lock.held:
+                booster.resume_leftovers()
         eng = engine.Engine()
         for n in eng.notices():
             print(f"warning: {n}\n", file=sys.stderr)
@@ -291,3 +307,6 @@ def main(argv=None) -> int:
     except (OSError, ValueError, RuntimeError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
+    finally:
+        if lock:
+            lock.release()
